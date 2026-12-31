@@ -1,11 +1,14 @@
-import { apiHandler } from "@/lib/api-handler";
-import { me } from "@/lib/auth";
+import { NextResponse } from "next/server";
+import { getSessionUserId } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { jsonResponse } from "@/lib/http";
+import { apiHandler } from "@/lib/http";
+import { getUserById } from "@/lib/service";
 
 export const runtime = "nodejs";
 
 export const GET = apiHandler(async (request) => {
-  const user = me(getDb(), request);
-  return jsonResponse(200, { user });
+  const db = await getDb();
+  const userId = await getSessionUserId(db, request);
+  const user = userId ? await getUserById(db, userId, userId) : null;
+  return NextResponse.json({ user });
 });

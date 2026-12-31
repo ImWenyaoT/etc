@@ -4,43 +4,20 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+
 jobs:
-  lint:
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm format
       - run: pnpm lint
-  check:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        project:
-          [
-            nodejs-cli-file-search,
-            json-yaml-xml-parser,
-            random-red-black-tree-sort,
-            web-front-end-snake-game,
-            trumpet-twitter,
-          ]
-    defaults:
-      run:
-        working-directory: ${{ matrix.project }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-        working-directory: .
+      - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build

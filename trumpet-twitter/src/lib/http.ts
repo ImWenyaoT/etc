@@ -1,73 +1,51 @@
-import { NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
+import type { z } from "zod";
 
-export class RequestError extends Error {
-  status: number;
-  code: string;
+export class HttpError extends Error {
+  readonly status: number;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, message: string) {
     super(message);
-    this.name = "RequestError";
+    this.name = "HttpError";
     this.status = status;
-    this.code = code;
   }
 }
 
-export function problem(
-  status: number,
-  code: string,
-  message: string,
-): RequestError {
-  return new RequestError(status, code, message);
-}
-
-export function jsonResponse(status: number, body: unknown): NextResponse {
-  if (status === 204) {
-    return new NextResponse(null, { status: 204 });
-  }
-  return NextResponse.json(body, {
-    status,
-    headers: { "Content-Type": "application/json; charset=utf-8" },
-  });
-}
-
-export function errorResponse(err: unknown): NextResponse {
-  if (err instanceof RequestError) {
-    return jsonResponse(err.status, {
-      error: { code: err.code, message: err.message },
-    });
-  }
-  console.error(err);
-  return jsonResponse(500, {
-    error: {
-      code: "internal_error",
-      message: "暂时无法使用，请稍后再试。",
-    },
-  });
-}
-
-export async function decodeJson<T>(
-  request: Request,
-  parse: (value: unknown) => T,
-): Promise<T> {
-  const text = await request.text();
-  let value: unknown;
+export async function parseJson<T extends z.ZodType>(
+  request: NextRequest,
+  schema: T,
+): Promise<z.infer<T>> {
+  let raw: unknown;
   try {
-    value = JSON.parse(text);
+    raw = await request.json();
   } catch {
-    throw problem(400, "invalid_body", "提交内容有误，请刷新后重试。");
+    throw new HttpError(400, "提交内容格式有误");
   }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw problem(400, "invalid_body", "提交内容有误，请刷新后重试。");
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    throw new HttpError(400, parsed.error.issues[0]?.message ?? "参数有误");
   }
-  try {
-    return parse(value);
-  } catch (err) {
-    if (err instanceof RequestError) throw err;
-    throw problem(400, "invalid_body", "提交内容有误，请刷新后重试。");
-  }
+  return parsed.data;
 }
 
-/** Format like Go: 2006-01-02T15:04:05.000Z */
-export function formatUtc(date = new Date()): string {
-  return date.toISOString();
+export function apiHandler<C = unknown>(
+  handler: (request: NextRequest, context: C) => Promise<Response>,
+) {
+  return async (request: NextRequest, context: C): Promise<Response> => {
+    try {
+      return await handler(request, context);
+    } catch (error) {
+      if (error instanceof HttpError) {
+        return NextResponse.json(
+          { error: { message: error.message } },
+          { status: error.status },
+        );
+      }
+      console.error(error);
+      return NextResponse.json(
+        { error: { message: "服务暂时不可用，请稍后再试" } },
+        { status: 500 },
+      );
+    }
+  };
 }

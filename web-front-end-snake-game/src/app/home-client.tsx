@@ -1,254 +1,321 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-} from "@/components/ui/card";
-import {
-  FieldGroup,
-  Field,
-  FieldLabel,
-  FieldDescription,
-} from "@/components/ui/field";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Spinner } from "@/components/ui/spinner";
-import {
-  ArrowUpIcon,
-  ArrowDownIcon,
-  ArrowLeftIcon,
-  ArrowRightIcon,
-} from "lucide-react";
-import { useState } from "react";
-import { useSnakeGame } from "@/useSnakeGame";
-import { request } from "@/api";
-const statuses = {
-  idle: "尚未开始",
+  GRID_SIZE,
+  TICK_MS,
+  createGame,
+  setDirection,
+  stepGame,
+  togglePause,
+  type Direction,
+  type GameState,
+} from "@/game/snake";
+import type { ScoreEntry } from "@/lib/scores";
+
+const KEY_TO_DIR: Record<string, Direction> = {
+  ArrowUp: "up",
+  w: "up",
+  W: "up",
+  ArrowDown: "down",
+  s: "down",
+  S: "down",
+  ArrowLeft: "left",
+  a: "left",
+  A: "left",
+  ArrowRight: "right",
+  d: "right",
+  D: "right",
+};
+
+const STATUS_LABEL: Record<GameState["status"], string> = {
+  idle: "按回车或点击开始",
   running: "游戏中",
   paused: "已暂停",
   "game-over": "本局结束",
 };
+
+function drawBoard(canvas: HTMLCanvasElement, state: GameState): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const size = canvas.width;
+  const cell = size / state.gridSize;
+
+  ctx.fillStyle = "#07110f";
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.strokeStyle = "rgba(126, 242, 203, 0.08)";
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= state.gridSize; i++) {
+    const pos = Math.round(i * cell) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(pos, 0);
+    ctx.lineTo(pos, size);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, pos);
+    ctx.lineTo(size, pos);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = "#ff6b5f";
+  ctx.beginPath();
+  ctx.arc(
+    state.food.x * cell + cell / 2,
+    state.food.y * cell + cell / 2,
+    cell * 0.3,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fill();
+
+  state.snake.forEach((part, index) => {
+    const pad = 2;
+    ctx.fillStyle = index === 0 ? "#7ef2cb" : "#15c986";
+    ctx.fillRect(
+      part.x * cell + pad,
+      part.y * cell + pad,
+      cell - pad * 2,
+      cell - pad * 2,
+    );
+  });
+}
+
 export default function HomeClient() {
-  const { canvas, hud, act } = useSnakeGame();
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [hud, setHud] = useState<GameState>(() => createGame(GRID_SIZE));
+  const stateRef = useRef(hud);
+
+  const [scores, setScores] = useState<ScoreEntry[]>([]);
   const [name, setName] = useState("玩家");
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
+  const [notice, setNotice] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
+
+  const sync = useCallback((next: GameState) => {
+    const prev = stateRef.current;
+    stateRef.current = next;
+    if (next.score !== prev.score || next.status !== prev.status) {
+      setHud(next);
+    }
+  }, []);
+
+  const fetchScores = useCallback(async () => {
+    try {
+      const res = await fetch("/api/scores", { cache: "no-store" });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { items?: ScoreEntry[] };
+      return Array.isArray(data.items) ? data.items : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetchScores().then((items) => {
+      if (active && items) setScores(items);
+    });
+    return () => {
+      active = false;
+    };
+  }, [fetchScores]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.closest("input,textarea,button")
+      ) {
+        return;
+      }
+      const dir = KEY_TO_DIR[event.key];
+      if (dir) {
+        event.preventDefault();
+        sync(setDirection(stateRef.current, dir));
+      } else if (event.key === " " || event.key === "Enter") {
+        event.preventDefault();
+        sync(togglePause(stateRef.current));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    let last = performance.now();
+    let acc = 0;
+    let raf = 0;
+
+    const loop = (now: number) => {
+      acc += Math.min(now - last, 250);
+      last = now;
+      while (acc >= TICK_MS) {
+        sync(stepGame(stateRef.current));
+        acc -= TICK_MS;
+      }
+      if (canvasRef.current) drawBoard(canvasRef.current, stateRef.current);
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [sync]);
+
   const restart = () => {
-    act("restart");
+    const fresh = togglePause(createGame(GRID_SIZE));
+    stateRef.current = fresh;
+    setHud(fresh);
     setSaved(false);
-    setMessage("");
-    setError("");
+    setNotice(null);
   };
+
+  const handleSave = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy || saved) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/scores", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, score: hud.score }),
+      });
+      const payload = (await res.json()) as { error?: { message?: string } };
+      if (!res.ok) {
+        throw new Error(payload.error?.message ?? "保存失败");
+      }
+      setSaved(true);
+      setNotice({ kind: "ok", text: "成绩已保存到 PostgreSQL 排行榜。" });
+      const items = await fetchScores();
+      if (items) setScores(items);
+    } catch (error) {
+      setNotice({
+        kind: "err",
+        text: error instanceof Error ? error.message : "保存失败，请重试。",
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <main className="mx-auto grid min-h-svh max-w-5xl items-center px-4 py-8 md:px-8">
-      <section>
-        <header className="mb-6 flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
-          <div>
-            <p className="mb-4 text-[10px] tracking-widest text-muted-foreground">
-              经典玩法
-            </p>
-            <h1 className="text-4xl leading-none font-semibold tracking-tight md:text-6xl">
-              贪吃蛇<span className="text-primary">.</span>
-            </h1>
-            <p role="status" className="mt-3 text-sm text-muted-foreground">
-              {statuses[hud.status]} ·{" "}
-              {hud.status === "idle"
-                ? "吃到食物得分，避开墙和自己。"
-                : hud.status === "game-over"
-                  ? "再来一局，试试打破纪录。"
-                  : "避开墙和自己，继续吃食物。"}
-            </p>
-          </div>
-          <dl className="grid grid-cols-2 gap-3">
-            {[
-              ["本局得分", hud.score],
-              ["历史最高", hud.bestScore],
-            ].map(([label, value]) => (
-              <div
-                className="min-w-24 rounded-lg border bg-card px-4 py-3"
-                key={label}
-              >
-                <dt className="text-xs text-muted-foreground">{label}</dt>
-                <dd className="mt-1 text-2xl font-semibold text-primary tabular-nums">
-                  {value.toString().padStart(3, "0")}
-                </dd>
-                {label === "历史最高" && (
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    仅记录在当前浏览器。
-                  </p>
-                )}
-              </div>
-            ))}
-          </dl>
-        </header>
-        <div className="grid items-start gap-6 md:grid-cols-[minmax(0,560px)_minmax(220px,280px)]">
-          <canvas
-            ref={canvas}
-            width="560"
-            height="560"
-            className="aspect-square h-auto w-full rounded-xl border shadow-xl"
-            aria-label="游戏区域"
-          >
-            方向键移动，空格暂停。得分 {hud.score}。
-          </canvas>
-          <Card>
-            <CardHeader>
-              <CardTitle>
-                <h2>游戏操作</h2>
-              </CardTitle>
-              <CardDescription>选择开始、暂停或重玩。</CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-6">
-              <div className="flex flex-col gap-3">
-                <Button
-                  size="lg"
-                  disabled={hud.status !== "idle"}
-                  onClick={() => act("start")}
-                >
-                  开始游戏
-                </Button>
-                <Button
-                  variant="outline"
-                  size="lg"
-                  disabled={hud.status === "idle" || hud.status === "game-over"}
-                  onClick={() => act("pause")}
-                >
-                  {hud.status === "paused" ? "继续游戏" : "暂停游戏"}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="lg"
-                  disabled={busy}
-                  onClick={restart}
-                >
-                  重新开始
-                </Button>
-              </div>
-              <div>
-                <p className="text-xs leading-6 text-muted-foreground">
-                  方向键或 WASD 控制方向。
-                  <br />
-                  空格暂停，回车开始。
-                </p>
-                <div
-                  className="mx-auto mt-4 grid w-fit grid-cols-3 gap-2"
-                  aria-label="移动方向"
-                >
-                  {(
-                    [
-                      {
-                        direction: "up",
-                        label: "向上",
-                        Icon: ArrowUpIcon,
-                        position: "col-start-2",
-                      },
-                      {
-                        direction: "left",
-                        label: "向左",
-                        Icon: ArrowLeftIcon,
-                        position: "row-start-2 col-start-1",
-                      },
-                      {
-                        direction: "down",
-                        label: "向下",
-                        Icon: ArrowDownIcon,
-                        position: "row-start-2 col-start-2",
-                      },
-                      {
-                        direction: "right",
-                        label: "向右",
-                        Icon: ArrowRightIcon,
-                        position: "row-start-2 col-start-3",
-                      },
-                    ] as const
-                  ).map(({ direction, label, Icon, position }) => (
-                    <Button
-                      key={direction}
-                      className={position}
-                      variant="outline"
-                      size="icon-lg"
-                      aria-label={label}
-                      onClick={() => act(`move-${direction}`)}
-                    >
-                      <Icon />
-                    </Button>
-                  ))}
-                </div>
-              </div>
-              <form
-                className="border-t pt-6"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (busy || saved) return;
-                  setBusy(true);
-                  setError("");
-                  void (async () => {
-                    try {
-                      await request("/scores", { name, score: hud.score });
-                      setSaved(true);
-                      setMessage("本局成绩已保存。");
-                    } catch (err) {
-                      setError(
-                        err instanceof Error
-                          ? err.message
-                          : "保存失败，请再试一次。",
-                      );
-                    } finally {
-                      setBusy(false);
-                    }
-                  })();
-                }}
-              >
-                <FieldGroup>
-                  <Field>
-                    <FieldLabel htmlFor="player">玩家昵称</FieldLabel>
-                    <Input
-                      id="player"
-                      required
-                      maxLength={40}
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                  </Field>
-                  <Button
-                    type="submit"
-                    variant="outline"
-                    size="lg"
-                    disabled={busy || saved || hud.status !== "game-over"}
-                  >
-                    {busy && (
-                      <Spinner aria-hidden="true" data-icon="inline-start" />
-                    )}
-                    {busy ? "保存中" : saved ? "已保存" : "保存成绩"}
-                  </Button>
-                  <FieldDescription>
-                    本局结束后，可以保存成绩。
-                  </FieldDescription>
-                  {message && (
-                    <Alert role="status">
-                      <AlertDescription>{message}</AlertDescription>
-                    </Alert>
-                  )}
-                  {error && (
-                    <Alert variant="destructive">
-                      <AlertDescription>{error}</AlertDescription>
-                    </Alert>
-                  )}
-                </FieldGroup>
-              </form>
-            </CardContent>
-          </Card>
+    <main className="mx-auto max-w-4xl px-4 py-8">
+      <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">贪吃蛇</h1>
+          <p role="status" className="mt-1 text-sm text-slate-400">
+            {STATUS_LABEL[hud.status]} · 方向键 / WASD 控制，空格暂停
+          </p>
         </div>
-        <footer className="mt-6 text-xs leading-6 text-muted-foreground">
-          避开墙和自己，吃到食物得分。
-        </footer>
-      </section>
+        <div className="rounded-lg border border-slate-800 bg-slate-900 px-4 py-2 text-right">
+          <div className="text-xs text-slate-400">当前得分</div>
+          <div className="text-2xl font-semibold text-emerald-400 tabular-nums">
+            {hud.score}
+          </div>
+        </div>
+      </header>
+
+      <div className="grid gap-6 md:grid-cols-[minmax(0,480px)_1fr]">
+        <canvas
+          ref={canvasRef}
+          width={480}
+          height={480}
+          aria-label="贪吃蛇棋盘"
+          className="aspect-square w-full rounded-xl border border-slate-800"
+        />
+
+        <section className="flex flex-col gap-5 rounded-xl border border-slate-800 bg-slate-900 p-5">
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={hud.status === "game-over"}
+              onClick={() => sync(togglePause(stateRef.current))}
+              className="flex-1 rounded-lg bg-emerald-500 px-3 py-2 text-sm font-medium text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+            >
+              {hud.status === "running"
+                ? "暂停"
+                : hud.status === "paused"
+                  ? "继续"
+                  : "开始"}
+            </button>
+            <button
+              type="button"
+              onClick={restart}
+              className="rounded-lg border border-slate-700 px-3 py-2 text-sm font-medium hover:bg-slate-800"
+            >
+              重开
+            </button>
+          </div>
+
+          <form
+            onSubmit={(e) => void handleSave(e)}
+            className="flex flex-col gap-3 border-t border-slate-800 pt-4"
+          >
+            <label htmlFor="player-name" className="text-xs text-slate-300">
+              玩家昵称
+            </label>
+            <input
+              id="player-name"
+              name="name"
+              type="text"
+              required
+              maxLength={40}
+              autoComplete="nickname"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-emerald-400"
+            />
+            <button
+              type="submit"
+              disabled={busy || saved || hud.status !== "game-over"}
+              className="rounded-lg border border-emerald-500/60 px-3 py-2 text-sm font-medium text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-40"
+            >
+              {busy ? "保存中..." : saved ? "已保存" : "保存本局成绩"}
+            </button>
+            {notice && (
+              <p
+                role={notice.kind === "err" ? "alert" : "status"}
+                className={
+                  notice.kind === "err"
+                    ? "text-xs text-rose-400"
+                    : "text-xs text-emerald-400"
+                }
+              >
+                {notice.text}
+              </p>
+            )}
+          </form>
+
+          <div className="border-t border-slate-800 pt-4">
+            <h2 className="mb-2 text-sm font-medium text-slate-200">
+              排行榜（Top 10）
+            </h2>
+            {scores.length === 0 ? (
+              <p className="text-xs text-slate-500">暂无成绩记录。</p>
+            ) : (
+              <ol className="space-y-1.5 text-sm">
+                {scores.map((entry, idx) => (
+                  <li
+                    key={entry.id}
+                    className="flex items-center justify-between text-slate-300"
+                  >
+                    <span className="truncate">
+                      {idx + 1}. {entry.name}
+                    </span>
+                    <span className="font-mono text-emerald-400 tabular-nums">
+                      {entry.score}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        </section>
+      </div>
     </main>
   );
 }
