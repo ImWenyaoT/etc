@@ -1,52 +1,51 @@
 import { NextResponse } from "next/server";
-import { ValidationError, getStore } from "@/lib/scores";
+import { getDb } from "@/lib/db";
+import { addScore, createScoreSchema, listScores } from "@/lib/scores";
 
 export const runtime = "nodejs";
 
-function errorResponse(status: number, message: string) {
-  return NextResponse.json({ error: { message } }, { status });
-}
-
 export async function GET() {
   try {
-    const store = await getStore();
-    return NextResponse.json({ items: store.list() });
+    const db = await getDb();
+    const items = await listScores(db);
+    return NextResponse.json({ items });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return errorResponse(500, message);
+    console.error(error);
+    return NextResponse.json(
+      { error: { message: "暂时无法读取排行榜，请稍后再试。" } },
+      { status: 500 },
+    );
   }
 }
 
 export async function POST(request: Request) {
-  let body: unknown;
+  let raw: unknown;
   try {
-    body = await request.json();
+    raw = await request.json();
   } catch {
-    return errorResponse(400, "提交内容有误，请刷新后重试。");
+    return NextResponse.json(
+      { error: { message: "提交内容有误，请检查。" } },
+      { status: 400 },
+    );
   }
 
-  if (
-    typeof body !== "object" ||
-    body === null ||
-    typeof (body as { name?: unknown }).name !== "string" ||
-    typeof (body as { score?: unknown }).score !== "number" ||
-    !Number.isFinite((body as { score: number }).score)
-  ) {
-    return errorResponse(400, "提交内容有误，请刷新后重试。");
+  const parsed = createScoreSchema.safeParse(raw);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: { message: "昵称或得分格式有误。" } },
+      { status: 400 },
+    );
   }
-
-  const name = (body as { name: string }).name;
-  const score = (body as { score: number }).score;
 
   try {
-    const store = await getStore();
-    const saved = await store.add({ name, score });
+    const db = await getDb();
+    const saved = await addScore(db, parsed.data);
     return NextResponse.json(saved, { status: 201 });
   } catch (error) {
-    if (error instanceof ValidationError) {
-      return errorResponse(400, error.message);
-    }
-    const message = error instanceof Error ? error.message : String(error);
-    return errorResponse(400, message);
+    console.error(error);
+    return NextResponse.json(
+      { error: { message: "保存失败，请稍后再试。" } },
+      { status: 500 },
+    );
   }
 }

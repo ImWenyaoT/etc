@@ -1,17 +1,16 @@
-import { apiHandler } from "@/lib/api-handler";
-import { login, parseAuthBody, sessionCookieOptions } from "@/lib/auth";
+import { NextResponse } from "next/server";
+import { setSessionCookie } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { decodeJson, jsonResponse } from "@/lib/http";
+import { apiHandler, parseJson } from "@/lib/http";
+import { loginSchema } from "@/lib/schemas";
+import { login } from "@/lib/service";
 
 export const runtime = "nodejs";
 
 export const POST = apiHandler(async (request) => {
-  const body = await decodeJson(request, parseAuthBody);
-  const result = await login(getDb(), body);
-  const response = jsonResponse(200, { user: result.user });
-  response.cookies.set({
-    ...sessionCookieOptions(result.expires),
-    value: result.token,
-  });
+  const input = await parseJson(request, loginSchema);
+  const { user, token } = await login(await getDb(), input);
+  const response = NextResponse.json({ user });
+  setSessionCookie(response, token);
   return response;
 });

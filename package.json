@@ -16,10 +16,10 @@
     "oxfmt": "^0.80.0",
     "oxlint": "^1.95.0",
     "oxlint-tsgolint": "^7.0.2008",
-    "typescript": "^5.9.0"
+    "typescript": "catalog:"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "packageManager": "pnpm@10.33.4",
   "pnpm": {
