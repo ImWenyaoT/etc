@@ -126,11 +126,16 @@ export default function HomeClient() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.target instanceof HTMLElement &&
-        event.target.closest("input,textarea,button")
-      ) {
-        return;
+      if (event.target instanceof HTMLElement) {
+        if (event.target.closest("input,textarea,select,[contenteditable]")) {
+          return;
+        }
+        if (
+          event.target.closest("button") &&
+          (event.key === " " || event.key === "Enter")
+        ) {
+          return;
+        }
       }
       const dir = KEY_TO_DIR[event.key];
       if (dir) {
@@ -233,7 +238,10 @@ export default function HomeClient() {
             <button
               type="button"
               disabled={hud.status === "game-over"}
-              onClick={() => sync(togglePause(stateRef.current))}
+              onClick={(e) => {
+                if (e.detail > 0) e.currentTarget.blur();
+                sync(togglePause(stateRef.current));
+              }}
               className="flex-1 rounded-lg bg-emerald-500 px-3 py-2 text-sm font-medium text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
             >
               {hud.status === "running"
@@ -244,7 +252,10 @@ export default function HomeClient() {
             </button>
             <button
               type="button"
-              onClick={restart}
+              onClick={(e) => {
+                if (e.detail > 0) e.currentTarget.blur();
+                restart();
+              }}
               className="rounded-lg border border-slate-700 px-3 py-2 text-sm font-medium hover:bg-slate-800"
             >
               重开

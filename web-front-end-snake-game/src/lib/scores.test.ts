@@ -28,18 +28,27 @@ describe("PostgreSQL scores", () => {
     ]);
   });
 
-  it("validates payload with Zod schema", () => {
+  it("validates payload with Zod schema including perfect clear score", async () => {
     expect(
       createScoreSchema.safeParse({ name: "  Sam ", score: 40 }).data,
     ).toEqual({
       name: "Sam",
       score: 40,
     });
+    expect(
+      createScoreSchema.safeParse({ name: "Pro", score: 5730 }).success,
+    ).toBe(true);
+    expect(
+      createScoreSchema.safeParse({ name: "TooHigh", score: 5740 }).success,
+    ).toBe(false);
     expect(createScoreSchema.safeParse({ name: "", score: 40 }).success).toBe(
       false,
     );
     expect(
       createScoreSchema.safeParse({ name: "Sam", score: 15 }).success,
     ).toBe(false);
+
+    const saved = await addScore(db, { name: "Pro", score: 5730 });
+    expect(saved.score).toBe(5730);
   });
 });

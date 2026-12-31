@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { MAX_SCORE } from "@/game/snake";
 
 export interface QueryExecutor {
   query<T extends Record<string, unknown> = Record<string, unknown>>(
@@ -11,7 +12,7 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS snake_scores (
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL,
-    score INTEGER NOT NULL CHECK (score >= 0 AND score <= 5720),
+    score INTEGER NOT NULL CHECK (score >= 0 AND score <= ${MAX_SCORE}),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
   `CREATE INDEX IF NOT EXISTS snake_scores_rank_idx

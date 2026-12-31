@@ -18,8 +18,11 @@ export interface GameState {
 }
 
 export const GRID_SIZE = 24;
+export const INITIAL_LENGTH = 3;
 export const TICK_MS = 120;
 export const POINTS_PER_FOOD = 10;
+export const MAX_SCORE =
+  (GRID_SIZE * GRID_SIZE - INITIAL_LENGTH) * POINTS_PER_FOOD;
 
 const VECTORS: Record<Direction, Point> = {
   up: { x: 0, y: -1 },
@@ -50,11 +53,10 @@ function spawnFood(
 
 export function createGame(gridSize = GRID_SIZE, rng = Math.random): GameState {
   const mid = Math.floor(gridSize / 2);
-  const snake: Point[] = [
-    { x: mid, y: mid },
-    { x: mid - 1, y: mid },
-    { x: mid - 2, y: mid },
-  ];
+  const snake: Point[] = Array.from({ length: INITIAL_LENGTH }, (_, i) => ({
+    x: mid - i,
+    y: mid,
+  }));
   const occupied = new Set(snake.map(keyOf));
   const food = spawnFood(occupied, gridSize, rng) ?? snake[0]!;
   return {

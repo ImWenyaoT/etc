@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_SCORE, POINTS_PER_FOOD } from "@/game/snake";
 import type { QueryExecutor } from "./db";
 
 export const createScoreSchema = z.object({
@@ -7,8 +8,11 @@ export const createScoreSchema = z.object({
     .number()
     .int()
     .min(0)
-    .max(5720)
-    .refine((n) => n % 10 === 0, "score must be a multiple of 10"),
+    .max(MAX_SCORE)
+    .refine(
+      (n) => n % POINTS_PER_FOOD === 0,
+      `score must be a multiple of ${POINTS_PER_FOOD}`,
+    ),
 });
 
 export interface ScoreEntry {
